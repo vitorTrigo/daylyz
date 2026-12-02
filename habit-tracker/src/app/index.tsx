@@ -1,3 +1,4 @@
+import { exportHabitsBackup, selectHabitsBackup, } from '../storage/backup';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useState } from 'react';
 import {
@@ -10,6 +11,7 @@ import {
   TextInput,
   TouchableOpacity,
   View,
+  Pressable,
 } from 'react-native';
 
 import {
@@ -54,6 +56,51 @@ export default function HomeScreen() {
   const [showInput, setShowInput] = useState(false);
   const [habitName, setHabitName] = useState('');
   const [saving, setSaving] = useState(false);
+  const handleExportBackup = async () => {
+  try {
+    await exportHabitsBackup();
+  } catch (error) {
+    console.error('Erro ao exportar backup:', error);
+
+    Alert.alert(
+      'Erro no backup',
+      'Não foi possível preparar ou compartilhar o arquivo.'
+    );
+  }
+};
+
+  const handleSelectBackup = async () => {
+    try {
+      const backup = await selectHabitsBackup();
+      console.log('Resultado da seleção:', backup);
+
+      if (backup === null) {
+        return;
+      }
+
+      const completedDays = backup.habits.reduce(
+        (total, habit) => total + habit.completedDays.length,
+        0
+      );
+
+      Alert.alert(
+        'Backup válido!',
+        `Hábitos encontrados: ${backup.habits.length}\n` +
+        `Dias registrados: ${completedDays}\n\n` +
+        'O arquivo foi validado. Nenhum dado foi alterado.',
+        [{ text: 'OK' }]
+      );
+    } catch (error) {
+      console.error('Erro ao selecionar backup:', error);
+
+      Alert.alert(
+        'Backup inválido',
+        error instanceof Error
+          ? error.message
+          : 'Não foi possível ler o arquivo selecionado.'
+      );
+    }
+  };
 
   useFocusEffect(
     useCallback(() => {
@@ -122,6 +169,18 @@ export default function HomeScreen() {
             Pequenos passos, grandes mudanças.
           </Text>
         </View>
+
+        <Pressable onPress={handleExportBackup}>
+          <Text style={{ color: '#3fb950', marginVertical: 12 }}>
+            Exportar backup
+          </Text>
+        </Pressable>
+
+        <Pressable onPress={handleSelectBackup}>
+          <Text style={{ color: '#3fb950', marginVertical: 12 }}>
+            Selecionar backup
+          </Text>
+        </Pressable>
 
         <View style={styles.sectionHeader}>
           <Text style={styles.sectionTitle}>Meus hábitos</Text>

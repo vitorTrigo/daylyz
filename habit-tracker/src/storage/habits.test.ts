@@ -107,4 +107,12 @@ describe('Armazenamento dos hábitos', () => {
 
     expect(storedHabits).toEqual(firstResult);
   });
+
+  test('os hábitos armazenados são compatíveis com o novo validador', async () => {
+    const { isValidHabit } = require('./habitValidation');
+
+    const habits = await getHabits();
+
+    expect(habits.every(isValidHabit)).toBe(true);
+  });
 });

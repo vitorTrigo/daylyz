@@ -1,4 +1,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import {
+  isValidHabit,
+  isValidMonthKey,
+} from './habitValidation';
 
 export type RecurringMonthlyGoal = {
   startMonth: string;
@@ -51,91 +55,6 @@ const initialHabits: Habit[] = [
     completedDays: [],
   },
 ];
-
-function isValidMonthKey(value: string): boolean {
-  return /^\d{4}-(0[1-9]|1[0-2])$/.test(value);
-}
-
-function isValidGoal(value: unknown): value is number {
-  return (
-    typeof value === 'number' &&
-    Number.isInteger(value) &&
-    value >= 1 &&
-    value <= 31
-  );
-}
-
-function isValidHabit(value: unknown): value is Habit {
-  if (
-    typeof value !== 'object' ||
-    value === null ||
-    Array.isArray(value)
-  ) {
-    return false;
-  }
-
-  const habit = value as Record<string, unknown>;
-
-  if (
-    typeof habit.id !== 'string' ||
-    typeof habit.name !== 'string' ||
-    typeof habit.emoji !== 'string' ||
-    !Array.isArray(habit.completedDays) ||
-    !habit.completedDays.every(
-      (day) => typeof day === 'string'
-    )
-  ) {
-    return false;
-  }
-
-  if (habit.monthlyGoals !== undefined) {
-    if (
-      typeof habit.monthlyGoals !== 'object' ||
-      habit.monthlyGoals === null ||
-      Array.isArray(habit.monthlyGoals)
-    ) {
-      return false;
-    }
-
-    const goals = habit.monthlyGoals as Record<string, unknown>;
-
-    if (
-      !Object.entries(goals).every(
-        ([month, goal]) =>
-          isValidMonthKey(month) && isValidGoal(goal)
-      )
-    ) {
-      return false;
-    }
-  }
-
-  if (habit.recurringMonthlyGoals !== undefined) {
-    if (
-      !Array.isArray(habit.recurringMonthlyGoals) ||
-      !habit.recurringMonthlyGoals.every((rule: unknown) => {
-        if (
-          typeof rule !== 'object' ||
-          rule === null ||
-          Array.isArray(rule)
-        ) {
-          return false;
-        }
-
-        const entry = rule as Record<string, unknown>;
-
-        return (
-          typeof entry.startMonth === 'string' &&
-          isValidMonthKey(entry.startMonth) &&
-          (entry.goal === null || isValidGoal(entry.goal))
-        );
-      })
-    ) {
-      return false;
-    }
-  }
-
-  return true;
-}
 
 async function readHabitsFromStorage(): Promise<Habit[]> {
   const stored = await AsyncStorage.getItem(STORAGE_KEY);
