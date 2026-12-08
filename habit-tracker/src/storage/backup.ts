@@ -54,12 +54,6 @@ export async function selectHabitsBackup(): Promise<DailyBackup | null> {
 
   const file = result.result;
 
-  console.log('Arquivo selecionado:', {
-    name: file.name,
-    uriType: file.uri.split(':')[0],
-    size: file.size,
-  });
-
   // Limite inicial de 5 MB.
   if (file.size > 5 * 1024 * 1024) {
     throw new Error('O arquivo excede o limite de 5 MB.');

@@ -1,6 +1,6 @@
 import { exportHabitsBackup, selectHabitsBackup, } from '../storage/backup';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { useCallback, useState, useRef } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -12,13 +12,19 @@ import {
   TouchableOpacity,
   View,
   Pressable,
+  Modal,
 } from 'react-native';
 
 import {
   Habit,
   createHabit,
   getHabits,
+  restoreHabitsFromBackup,
+  getRestoreBackups,
+  recoverRestoreBackup,
 } from '../storage/habits';
+
+import type { DailyBackup } from '../storage/backupValidation';
 
 
 function getCurrentWeek() {
@@ -48,6 +54,30 @@ function getCurrentWeek() {
 
 const WEEK_DAYS = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'];
 
+function formatRestoreBackupDate(backupKey: string): string {
+  const match = backupKey.match(
+    /^@dailyz:pre-restore:(\d+)-/
+  );
+
+  if (!match) {
+    return 'Data desconhecida';
+  }
+
+  const date = new Date(Number(match[1]));
+
+  if (Number.isNaN(date.getTime())) {
+    return 'Data desconhecida';
+  }
+
+  return date.toLocaleString('pt-BR', {
+    day: '2-digit',
+    month: 'long',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
 export default function HomeScreen() {
   const router = useRouter();
 
@@ -56,6 +86,24 @@ export default function HomeScreen() {
   const [showInput, setShowInput] = useState(false);
   const [habitName, setHabitName] = useState('');
   const [saving, setSaving] = useState(false);
+  const [selectedBackup, setSelectedBackup] =
+  useState<DailyBackup | null>(null);
+
+  const [selectingBackup, setSelectingBackup] = useState(false);
+  const [restoring, setRestoring] = useState(false);
+
+  const [selectedRestoreBackup, setSelectedRestoreBackup] =
+  useState<string | null>(null);
+
+const [recovering, setRecovering] = useState(false);
+
+  const [restoreBackups, setRestoreBackups] =
+    useState<string[]>([]);
+
+  const [restoreBackupsVisible, setRestoreBackupsVisible] =
+    useState(false);
+
+  const backupOperationLock = useRef(false);
   const handleExportBackup = async () => {
   try {
     await exportHabitsBackup();
@@ -70,26 +118,19 @@ export default function HomeScreen() {
 };
 
   const handleSelectBackup = async () => {
+    if (backupOperationLock.current || saving || loading) {
+      return;
+    }
+
+    backupOperationLock.current = true;
+    setSelectingBackup(true);
+
     try {
       const backup = await selectHabitsBackup();
-      console.log('Resultado da seleção:', backup);
 
-      if (backup === null) {
-        return;
-      }
+      if (backup === null) return;
 
-      const completedDays = backup.habits.reduce(
-        (total, habit) => total + habit.completedDays.length,
-        0
-      );
-
-      Alert.alert(
-        'Backup válido!',
-        `Hábitos encontrados: ${backup.habits.length}\n` +
-        `Dias registrados: ${completedDays}\n\n` +
-        'O arquivo foi validado. Nenhum dado foi alterado.',
-        [{ text: 'OK' }]
-      );
+      setSelectedBackup(backup);
     } catch (error) {
       console.error('Erro ao selecionar backup:', error);
 
@@ -99,6 +140,134 @@ export default function HomeScreen() {
           ? error.message
           : 'Não foi possível ler o arquivo selecionado.'
       );
+    } finally {
+      backupOperationLock.current = false;
+      setSelectingBackup(false);
+    }
+  };
+
+  const handleRestoreBackup = async () => {
+    if (
+      !selectedBackup ||
+      backupOperationLock.current ||
+      saving ||
+      loading
+    ) {
+      return;
+    }
+
+    backupOperationLock.current = true;
+    setRestoring(true);
+
+    try {
+      await restoreHabitsFromBackup(selectedBackup);
+
+      setSelectedBackup(null);
+      setShowInput(false);
+      setHabitName('');
+
+      try {
+        const updatedHabits = await getHabits();
+        setHabits([...updatedHabits]);
+
+        Alert.alert(
+          'Backup restaurado!',
+          'Seus hábitos foram restaurados com sucesso.'
+        );
+      } catch {
+        Alert.alert(
+          'Backup restaurado',
+          'Os dados foram salvos, mas não foi possível atualizar a tela. Reabra o aplicativo.'
+        );
+      }
+    } catch (error) {
+      console.error('Erro ao restaurar backup:', error);
+
+      Alert.alert(
+        'Erro na restauração',
+        'Não foi possível concluir a restauração do backup.'
+      );
+    } finally {
+      backupOperationLock.current = false;
+      setRestoring(false);
+    }
+  };
+
+  const handleShowRestoreBackups = async () => {
+    if (
+      backupOperationLock.current ||
+      saving ||
+      loading ||
+      selectedBackup !== null
+    ) {
+      return;
+    }
+
+    backupOperationLock.current = true;
+
+    try {
+      const backups = await getRestoreBackups();
+
+      setRestoreBackups(backups);
+      setRestoreBackupsVisible(true);
+    } catch (error) {
+      console.error('Erro ao carregar cópias:', error);
+
+      Alert.alert(
+        'Erro',
+        'Não foi possível carregar as cópias de segurança.'
+      );
+    } finally {
+      backupOperationLock.current = false;
+    }
+  };
+
+  const handleRecoverBackup = async () => {
+    if (
+      !selectedRestoreBackup ||
+      backupOperationLock.current ||
+      saving ||
+      loading
+    ) {
+      return;
+    }
+
+    backupOperationLock.current = true;
+    setRecovering(true);
+
+    try {
+      await recoverRestoreBackup(selectedRestoreBackup);
+
+      setSelectedRestoreBackup(null);
+      setRestoreBackupsVisible(false);
+      setShowInput(false);
+      setHabitName('');
+
+      try {
+        const updatedHabits = await getHabits();
+
+        setHabits([...updatedHabits]);
+
+        Alert.alert(
+          'Cópia recuperada!',
+          'Seus hábitos foram recuperados com sucesso.'
+        );
+      } catch {
+        Alert.alert(
+          'Cópia recuperada',
+          'Os dados foram salvos, mas não foi possível atualizar a tela. Reabra o aplicativo.'
+        );
+      }
+    } catch (error) {
+      console.error('Erro ao recuperar cópia:', error);
+
+      Alert.alert(
+        'Erro na recuperação',
+        'Não foi possível recuperar a cópia de segurança.'
+      );
+    } finally {
+      backupOperationLock.current = false;
+      setRecovering(false);
     }
   };
 
@@ -109,8 +278,6 @@ export default function HomeScreen() {
       async function loadHabits() {
         try {
           const data = await getHabits();
-
-          console.log('HÁBITOS CARREGADOS NA HOME:', data);
 
           if (active) {
             setHabits([...data]);
@@ -176,9 +343,33 @@ export default function HomeScreen() {
           </Text>
         </Pressable>
 
-        <Pressable onPress={handleSelectBackup}>
+        <Pressable
+          onPress={handleSelectBackup}
+          disabled={selectingBackup || restoring || saving || loading}
+          style={{
+            opacity:
+              selectingBackup || restoring || saving || loading
+                ? 0.5
+                : 1,
+          }}
+        >
           <Text style={{ color: '#3fb950', marginVertical: 12 }}>
             Selecionar backup
+          </Text>
+        </Pressable>
+
+        <Pressable
+          onPress={handleShowRestoreBackups}
+          disabled={selectingBackup || restoring || saving || loading}
+          style={{
+            opacity:
+              selectingBackup || restoring || saving || loading
+                ? 0.5
+                : 1,
+          }}
+        >
+          <Text style={{ color: '#3fb950', marginVertical: 12 }}>
+            Cópias de segurança
           </Text>
         </Pressable>
 
@@ -310,6 +501,252 @@ export default function HomeScreen() {
           </>
         )}
       </ScrollView>
+      <Modal
+        visible={selectedBackup !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          if (!restoring && !backupOperationLock.current) {
+            setSelectedBackup(null);
+          }
+        }}
+      >
+        <View style={styles.backupOverlay}>
+          <View style={styles.backupModal}>
+            <Text style={styles.backupTitle}>
+              Restaurar backup?
+            </Text>
+
+            <Text style={styles.backupDescription}>
+              O arquivo selecionado é um backup válido do Daily.
+            </Text>
+
+            <View style={styles.backupDivider} />
+
+            <View style={styles.backupInfoRow}>
+              <Text style={styles.backupInfoLabel}>
+                Hábitos encontrados
+              </Text>
+
+              <Text style={styles.backupInfoValue}>
+                {selectedBackup?.habits.length ?? 0}
+              </Text>
+            </View>
+
+            <View style={styles.backupInfoRow}>
+              <Text style={styles.backupInfoLabel}>
+                Dias registrados
+              </Text>
+
+              <Text style={styles.backupInfoValue}>
+                {selectedBackup?.habits.reduce(
+                  (total, habit) =>
+                    total + habit.completedDays.length,
+                  0
+                ) ?? 0}
+              </Text>
+            </View>
+
+            <View style={styles.backupDivider} />
+
+            <Text style={styles.backupWarningTitle}>
+              Atenção
+            </Text>
+
+            <Text style={styles.backupDescription}>
+              Seus hábitos atuais serão substituídos.
+              Uma cópia preventiva será criada antes da
+              restauração.
+            </Text>
+
+            <View style={styles.inputActions}>
+              <TouchableOpacity
+                style={styles.cancelButton}
+                disabled={restoring}
+                onPress={() => {
+                  if (!backupOperationLock.current) {
+                    setSelectedBackup(null);
+                  }
+                }}
+              >
+                <Text style={styles.cancelText}>
+                  Cancelar
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[
+                  styles.saveButton,
+                  restoring && { opacity: 0.5 },
+                ]}
+                disabled={restoring || saving || loading}
+                onPress={handleRestoreBackup}
+              >
+                <Text style={styles.saveText}>
+                  {restoring ? 'Restaurando...' : 'Restaurar'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+      <Modal
+        visible={restoreBackupsVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          if (recovering || backupOperationLock.current) {
+            return;
+          }
+
+          if (selectedRestoreBackup !== null) {
+            setSelectedRestoreBackup(null);
+          } else {
+            setRestoreBackupsVisible(false);
+          }
+        }}
+      >
+        <View style={styles.backupOverlay}>
+          <View style={styles.backupModal}>
+            {selectedRestoreBackup !== null ? (
+              <>
+                <Text style={styles.backupTitle}>
+                  Recuperar cópia?
+                </Text>
+
+                <Text style={styles.backupDescription}>
+                  Cópia de segurança selecionada:
+                </Text>
+
+                <View style={styles.backupDivider} />
+
+                <View style={styles.restoreBackupCard}>
+                  <Text style={styles.restoreBackupDate}>
+                    {formatRestoreBackupDate(
+                      selectedRestoreBackup
+                    )}
+                  </Text>
+                </View>
+
+                <View style={styles.backupDivider} />
+
+                <Text style={styles.backupWarningTitle}>
+                  Atenção
+                </Text>
+
+                <Text style={styles.backupDescription}>
+                  Seus hábitos atuais serão substituídos
+                  pelos registros desta cópia. Uma nova
+                  cópia preventiva será criada antes da
+                  recuperação.
+                </Text>
+
+                <View style={styles.inputActions}>
+                  <TouchableOpacity
+                    style={styles.cancelButton}
+                    disabled={recovering}
+                    onPress={() => {
+                      if (!backupOperationLock.current) {
+                        setSelectedRestoreBackup(null);
+                      }
+                    }}
+                  >
+                    <Text style={styles.cancelText}>
+                      Cancelar
+                    </Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={[
+                      styles.saveButton,
+                      recovering && { opacity: 0.5 },
+                    ]}
+                    disabled={recovering || saving || loading}
+                    onPress={handleRecoverBackup}
+                  >
+                    <Text style={styles.saveText}>
+                      {recovering
+                        ? 'Recuperando...'
+                        : 'Recuperar'}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              </>
+            ) : (
+              <>
+                <Text style={styles.backupTitle}>
+                  Cópias de segurança
+                </Text>
+
+                <Text style={styles.backupDescription}>
+                  Recupere seus hábitos de uma versão anterior.
+                </Text>
+
+                <View style={styles.backupDivider} />
+
+                {restoreBackups.length === 0 ? (
+                  <View style={styles.emptyBackups}>
+                    <Text style={styles.emptyBackupsTitle}>
+                      Nenhuma cópia disponível
+                    </Text>
+
+                    <Text style={styles.backupDescription}>
+                      As cópias preventivas serão criadas
+                      automaticamente ao restaurar um backup.
+                    </Text>
+                  </View>
+                ) : (
+                  <ScrollView style={{ maxHeight: 300 }}>
+                    {restoreBackups.map((backupKey, index) => (
+                      <TouchableOpacity
+                        key={backupKey}
+                        style={styles.restoreBackupCard}
+                        activeOpacity={0.7}
+                        disabled={recovering}
+                        onPress={() => {
+                          if (!backupOperationLock.current) {
+                            setSelectedRestoreBackup(backupKey);
+                          }
+                        }}
+                      >
+                        <Text style={styles.restoreBackupDate}>
+                          {formatRestoreBackupDate(backupKey)}
+                        </Text>
+
+                        {index === 0 && (
+                          <Text style={styles.recentBackupLabel}>
+                            Mais recente
+                          </Text>
+                        )}
+                      </TouchableOpacity>
+                    ))}
+                  </ScrollView>
+                )}
+
+                <View style={styles.backupDivider} />
+
+                <Text style={styles.backupDescription}>
+                  O Daily mantém até cinco cópias preventivas
+                  após restaurações bem-sucedidas.
+                </Text>
+
+                <View style={styles.inputActions}>
+                  <TouchableOpacity
+                    style={styles.cancelButton}
+                    onPress={() =>
+                      setRestoreBackupsVisible(false)
+                    }
+                  >
+                    <Text style={styles.closeBackupsText}>
+                      Fechar
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              </>
+            )}
+          </View>
+        </View>
+      </Modal>         
     </View>
   );
 }
@@ -484,6 +921,105 @@ const styles = StyleSheet.create({
   },
   saveText: {
     color: '#ffffff',
+    fontWeight: '600',
+  },
+
+  backupOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.75)',
+    justifyContent: 'center',
+    padding: 24,
+  },
+
+  backupModal: {
+    backgroundColor: '#161b22',
+    borderWidth: 1,
+    borderColor: '#30363d',
+    borderRadius: 18,
+    padding: 22,
+  },
+
+  backupTitle: {
+    color: '#f0f6fc',
+    fontSize: 22,
+    fontWeight: 'bold',
+    marginBottom: 12,
+  },
+
+  backupDescription: {
+    color: '#8b949e',
+    fontSize: 14,
+    lineHeight: 21,
+  },
+
+  backupDivider: {
+    height: 1,
+    backgroundColor: '#30363d',
+    marginVertical: 18,
+  },
+
+  backupInfoRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginVertical: 6,
+  },
+
+  backupInfoLabel: {
+    color: '#8b949e',
+    fontSize: 14,
+  },
+
+  backupInfoValue: {
+    color: '#f0f6fc',
+    fontSize: 16,
+    fontWeight: '600',
+  },
+
+  backupWarningTitle: {
+    color: '#d29922',
+    fontSize: 15,
+    fontWeight: '600',
+    marginBottom: 8,
+  },
+
+  emptyBackups: {
+    paddingVertical: 24,
+    alignItems: 'center',
+    gap: 10,
+  },
+
+  emptyBackupsTitle: {
+    color: '#f0f6fc',
+    fontSize: 16,
+    fontWeight: '600',
+    textAlign: 'center',
+  },
+
+  restoreBackupCard: {
+    backgroundColor: '#0d1117',
+    borderWidth: 1,
+    borderColor: '#30363d',
+    borderRadius: 12,
+    padding: 16,
+    marginBottom: 10,
+  },
+
+  restoreBackupDate: {
+    color: '#f0f6fc',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+
+  recentBackupLabel: {
+    color: '#3fb950',
+    fontSize: 12,
+    marginTop: 6,
+  },
+
+  closeBackupsText: {
+    color: '#3fb950',
+    fontSize: 14,
     fontWeight: '600',
   },
 });

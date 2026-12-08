@@ -57,7 +57,7 @@ export default function HabitDetailsScreen() {
           setCalendarMode(savedMode);
         }
       } catch {
-        console.log('Não foi possível carregar a preferência.');
+        console.warn('Não foi possível carregar a preferência.');
       }
     }
 

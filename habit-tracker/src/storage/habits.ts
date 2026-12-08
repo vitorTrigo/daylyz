@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { validateDailyBackup } from './backupValidation';
 import {
   isValidHabit,
   isValidMonthKey,
@@ -19,6 +20,8 @@ export type Habit = {
 };
 
 const STORAGE_KEY = '@dailyz:habits';
+const RESTORE_BACKUP_PREFIX = '@dailyz:pre-restore:';
+const MAX_RESTORE_BACKUPS = 5;
 
 let pendingWrite: Promise<void> = Promise.resolve();
 
@@ -359,4 +362,121 @@ export async function updateHabitDefaultMonthlyGoal(
     currentMonth,
     goal
   );
+}
+
+export async function restoreHabitsFromBackup(
+  input: unknown
+): Promise<void> {
+  // Confirma que o conteúdo é um backup válido.
+  const backup = validateDailyBackup(input);
+
+  return enqueueHabitMutation(async () => {
+    // Recupera os registros atuais.
+    const currentHabits = await readHabitsFromStorage();
+
+    // Cria um identificador exclusivo para a cópia.
+    const backupKey =
+      `${RESTORE_BACKUP_PREFIX}${Date.now()}-` +
+      Math.random().toString(36).slice(2, 9);
+
+    // Preserva os registros atuais antes da substituição.
+    await AsyncStorage.setItem(
+      backupKey,
+      JSON.stringify(currentHabits)
+    );
+
+    // Somente depois grava os hábitos restaurados.
+    await saveHabits(backup.habits);
+
+    try {
+      await pruneRestoreBackups(backupKey);
+    } catch (error) {
+      console.warn(
+        'Não foi possível limpar as cópias antigas:',
+        error
+      );
+    }
+  });
+}
+
+export async function getRestoreBackups(): Promise<string[]> {
+  return enqueueHabitMutation(async () => {
+    const keys = await AsyncStorage.getAllKeys();
+
+    return keys
+      .filter((key) =>
+        key.startsWith(RESTORE_BACKUP_PREFIX)
+      )
+      .sort((a, b) => b.localeCompare(a));
+  });
+}
+
+export async function recoverRestoreBackup(
+  backupKey: string
+): Promise<void> {
+  if (!backupKey.startsWith(RESTORE_BACKUP_PREFIX)) {
+    throw new Error('Identificador de backup inválido.');
+  }
+
+  return enqueueHabitMutation(async () => {
+    const stored = await AsyncStorage.getItem(backupKey);
+
+    if (stored === null) {
+      throw new Error('Cópia de segurança não encontrada.');
+    }
+
+    const parsed: unknown = JSON.parse(stored);
+
+    const backup = validateDailyBackup({
+      app: 'dailyz',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      habits: parsed,
+    });
+
+    const currentHabits = await readHabitsFromStorage();
+
+    const safetyBackupKey =
+      `${RESTORE_BACKUP_PREFIX}${Date.now()}-` +
+      Math.random().toString(36).slice(2, 9);
+
+    // Preserva os hábitos atuais antes da recuperação.
+    await AsyncStorage.setItem(
+      safetyBackupKey,
+      JSON.stringify(currentHabits)
+    );
+
+    // Recupera os hábitos da cópia selecionada.
+    await saveHabits(backup.habits);
+
+    try {
+      await pruneRestoreBackups(safetyBackupKey);
+    } catch (error) {
+      console.warn(
+        'Não foi possível limpar as cópias antigas:',
+        error
+      );
+    }
+  });
+}
+
+async function pruneRestoreBackups(
+  protectedBackupKey: string
+): Promise<void> {
+  const keys = await AsyncStorage.getAllKeys();
+
+  const backupKeys = keys
+    .filter((key) =>
+      key.startsWith(RESTORE_BACKUP_PREFIX) &&
+      key !== protectedBackupKey
+    )
+    .sort((a, b) => b.localeCompare(a));
+
+  const excessBackups = backupKeys.slice(
+    MAX_RESTORE_BACKUPS - 1
+  );
+
+  if (excessBackups.length > 0) {
+    await AsyncStorage.multiRemove(excessBackups);
+  }
 }
